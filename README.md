@@ -29,7 +29,8 @@ builds possible.
   corners to resize, drag to reorder.
 - **Git history rail**: browse the file's last 100 commits with per-commit
   diff bars against the parent revision. View-only; the working copy is
-  never touched.
+  never touched. History is read from the objects in the local repository,
+  with fixed git settings.
 - **External-change watching**: edits from other programs auto-reload with
   yellow change bars and hover word-diffs; unsaved local edits are never
   clobbered (reload prompt instead).

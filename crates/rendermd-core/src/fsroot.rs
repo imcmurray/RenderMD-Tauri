@@ -12,18 +12,8 @@
 //! resolving symlinks and `..`, it still lies within that root.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-fn git_command() -> Command {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd
-}
+use crate::git::git_command;
 
 /// The read-confinement root for a document: its git top-level, else its
 /// parent directory. Canonicalized so later `starts_with` checks compare
