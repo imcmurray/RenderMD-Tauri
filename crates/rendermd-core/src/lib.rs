@@ -11,12 +11,14 @@
 //! - `template` — HTML template + preview CSS/JS constants
 //! - `diff` — external-change bars + word diffs
 //! - `history` — git log/show parsing + history rail HTML
+//! - `git` — the shared `git` command and its fixed settings (private)
 //! - `images` — image-ref lookup + offset helpers
 //! - `tables` — the table subsystem (parse/model/serialize/render/paste)
 
 pub mod diff;
 pub mod emoji;
 pub mod fsroot;
+mod git;
 pub mod history;
 pub mod images;
 pub mod preprocess;

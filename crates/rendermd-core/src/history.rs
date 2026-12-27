@@ -2,16 +2,15 @@
 //! HTML for the preview's commit-timeline rail. Ported from the GTK app's
 //! `main.rs` with three swaps: glib date parsing → chrono, WebKit
 //! `messageHandlers` postMessage → the shell-agnostic `window.__rmdPost`
-//! shim, and a `git_command()` helper that suppresses console windows on
-//! Windows.
+//! shim, and git launched through the crate's shared `git_command()`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 use chrono::{Local, TimeZone};
 
+use crate::git::{git_command, LOG_SHOW_FLAGS};
 use crate::render::html_escape;
 
 // One commit affecting the open file, returned by `git log` and used to
@@ -25,20 +24,6 @@ pub struct Commit {
     pub subject: String,
     pub additions: u32,
     pub deletions: u32,
-}
-
-// All git invocations go through here so the Windows console suppression
-// is applied uniformly. 0x08000000 is CREATE_NO_WINDOW: without it every
-// `git` call flashes a conhost window when the app runs outside a console.
-fn git_command() -> Command {
-    #[allow(unused_mut)]
-    let mut cmd = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd
 }
 
 // Run `git log --follow` for the file and return the commit list, newest
@@ -66,8 +51,9 @@ pub fn fetch_git_history(file_path: &Path) -> Option<Vec<Commit>> {
     // each commit. We prefix the pretty header with \x01 (SOH) so the two
     // line kinds are unambiguous to parse — content never contains it.
     let output = git_command()
+        .arg("log")
+        .args(LOG_SHOW_FLAGS)
         .args([
-            "log",
             "--follow",
             "-n",
             "100",
@@ -178,14 +164,24 @@ pub fn repo_relative(file_path: &Path) -> Option<(PathBuf, String)> {
     Some((toplevel_path, rel.to_string_lossy().to_string()))
 }
 
-// Read the file's content at a given commit. Returns None for renamed
-// files (would need `git log --follow --name-only` to track) or other
-// `git show` failures.
+/// True for a bare hex object id of 4 to 64 digits.
+pub fn is_commit_sha(sha: &str) -> bool {
+    (4..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// Read the file's content at a given commit. Returns None when `sha` is not a
+// bare object id, for renamed files (would need `git log --follow --name-only`
+// to track) or other `git show` failures.
 pub fn fetch_revision_text(file_path: &Path, sha: &str) -> Option<String> {
+    if !is_commit_sha(sha) {
+        return None;
+    }
     let (toplevel, rel) = repo_relative(file_path)?;
     let arg = format!("{sha}:{rel}");
     let output = git_command()
-        .args(["show", &arg])
+        .arg("show")
+        .args(LOG_SHOW_FLAGS)
+        .arg(&arg)
         .current_dir(&toplevel)
         .output()
         .ok()?;
@@ -195,9 +191,12 @@ pub fn fetch_revision_text(file_path: &Path, sha: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-// Get the parent SHA of a given commit. Returns None for the root
-// commit (no parent) or on any git error.
+// Get the parent SHA of a given commit. Returns None when `sha` is not a bare
+// object id, for the root commit (no parent) or on any git error.
 pub fn fetch_parent_sha(file_path: &Path, sha: &str) -> Option<String> {
+    if !is_commit_sha(sha) {
+        return None;
+    }
     let parent = file_path.parent()?;
     let parent_arg = format!("{sha}^");
     let output = git_command()

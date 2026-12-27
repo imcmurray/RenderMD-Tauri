@@ -1,7 +1,9 @@
 //! Git history rail handlers — ports of the GTK commit-click snapshot
 //! browsing and rail visibility toggles.
 
-use rendermd_core::history::{fetch_parent_sha, fetch_revision_text, iso_to_unix_secs};
+use rendermd_core::history::{
+    fetch_parent_sha, fetch_revision_text, is_commit_sha, iso_to_unix_secs,
+};
 use tauri::{AppHandle, Runtime};
 
 use super::table::{refresh, toast};
@@ -28,11 +30,8 @@ pub fn handle_commit_click<R: Runtime>(app: &AppHandle<R>, s: &mut AppState, sha
         return;
     }
 
-    // The frame is attacker-controlled, so `sha` is untrusted. It flows into
-    // `git show <sha>:<path>` / `git rev-parse <sha>^` as argv. Require a
-    // bare hex object id: no leading `-` (option injection), no `:`/`..`
-    // (revision-range or path tricks). Our own rail only ever emits these.
-    if !(7..=40).contains(&sha.len()) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+    // Only a bare hex object id (4 to 64 digits) is passed on to git.
+    if !is_commit_sha(sha) {
         return;
     }
 
