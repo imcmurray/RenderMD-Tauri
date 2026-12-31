@@ -2,6 +2,8 @@
 //! the other preprocessing passes. Extracted verbatim from the GTK app's
 //! `main.rs`.
 
+use crate::fence::{strip_line_ending, FenceLine, FenceTracker};
+
 // :shortcode: -> emoji char. Curated list of the GitHub shortcodes that
 // actually show up in issues, PRs, and READMEs — not exhaustive. The match
 // arm compiles to a fast lookup; extend in place as users hit gaps.
@@ -260,30 +262,19 @@ pub fn replace_shortcodes_in_line(line: &str) -> String {
 }
 
 // Walk the document line-by-line, replace :shortcode: emoji on lines that
-// aren't inside a fenced code block (any ``` fence — mermaid, language, or
-// untagged). Runs before preprocess_mermaid_blocks so the input is still
-// raw markdown source.
+// aren't part of a top-level fenced code block (``` or ~~~, whatever its
+// language). Fence lines are copied unchanged. Runs before
+// preprocess_mermaid_blocks so the input is still raw markdown source.
 pub fn preprocess_emoji(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut in_fence = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if in_fence {
-            out.push_str(line);
+    let mut fence = FenceTracker::default();
+    for line in text.split_inclusive('\n') {
+        if fence.classify(line) == FenceLine::Outside {
+            out.push_str(&replace_shortcodes_in_line(strip_line_ending(line)));
             out.push('\n');
-            if trimmed.starts_with("```") {
-                in_fence = false;
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") {
-            in_fence = true;
+        } else {
             out.push_str(line);
-            out.push('\n');
-            continue;
         }
-        out.push_str(&replace_shortcodes_in_line(line));
-        out.push('\n');
     }
     out
 }
