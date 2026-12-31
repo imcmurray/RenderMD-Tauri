@@ -4,6 +4,7 @@
 
 use comrak::ComrakOptions;
 
+use crate::fence::{strip_line_ending, FenceLine, FenceTracker};
 use crate::render::html_escape;
 
 // GitHub-style alerts: > [!NOTE]/[!TIP]/[!IMPORTANT]/[!WARNING]/[!CAUTION]
@@ -79,9 +80,16 @@ pub fn render_alert_body(body: &str) -> String {
 
 pub fn preprocess_alerts(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut iter = text.lines().peekable();
+    let mut iter = text.split_inclusive('\n').peekable();
+    let mut fence = FenceTracker::default();
 
-    while let Some(line) = iter.next() {
+    while let Some(raw) = iter.next() {
+        // Fenced code is copied byte for byte; `> [!NOTE]` there is a sample.
+        if fence.classify(raw) != FenceLine::Outside {
+            out.push_str(raw);
+            continue;
+        }
+        let line = strip_line_ending(raw);
         if let Some(&(_, variant, label, icon)) = detect_alert_opener(line) {
             // Collect continuation lines (blockquote-prefixed).
             let mut body_lines: Vec<String> = Vec::new();
@@ -89,7 +97,7 @@ pub fn preprocess_alerts(text: &str) -> String {
                 if !peek.trim_start().starts_with('>') {
                     break;
                 }
-                body_lines.push(strip_blockquote_prefix(peek));
+                body_lines.push(strip_blockquote_prefix(strip_line_ending(peek)));
                 iter.next();
             }
             let body_md = body_lines.join("\n");
@@ -119,11 +127,24 @@ pub fn preprocess_alerts(text: &str) -> String {
 pub fn preprocess_mermaid_blocks(text: &str) -> (String, bool) {
     let mut out = String::with_capacity(text.len());
     let mut had_mermaid = false;
+    let mut fence = FenceTracker::default();
     let mut in_block = false;
-    let mut buf = String::new();
-    for line in text.lines() {
-        if in_block {
-            if line.trim() == "```" {
+    let mut buf = String::new(); // diagram source
+    let mut original = String::new(); // opener + content, as typed
+    for line in text.split_inclusive('\n') {
+        match fence.classify(line) {
+            FenceLine::Open if line.trim() == "```mermaid" => {
+                in_block = true;
+                buf.clear();
+                original.clear();
+                original.push_str(line);
+            }
+            FenceLine::Inside if in_block => {
+                buf.push_str(strip_line_ending(line));
+                buf.push('\n');
+                original.push_str(line);
+            }
+            FenceLine::Close if in_block => {
                 // <pre> is a CommonMark "type 1" HTML block — terminates only
                 // on </pre>, so blank lines inside the diagram survive intact.
                 // (A <div> wrapper would terminate at the first blank line and
@@ -133,23 +154,18 @@ pub fn preprocess_mermaid_blocks(text: &str) -> (String, bool) {
                 out.push_str("</pre>\n\n");
                 in_block = false;
                 had_mermaid = true;
-                buf.clear();
-            } else {
-                buf.push_str(line);
-                buf.push('\n');
             }
-        } else if line.trim() == "```mermaid" {
-            in_block = true;
-            buf.clear();
-        } else {
-            out.push_str(line);
-            out.push('\n');
+            FenceLine::Outside => {
+                out.push_str(strip_line_ending(line));
+                out.push('\n');
+            }
+            // Any other fence is copied unchanged.
+            FenceLine::Open | FenceLine::Inside | FenceLine::Close => out.push_str(line),
         }
     }
     // Unclosed fence: restore the original lines verbatim so we don't drop content.
     if in_block {
-        out.push_str("```mermaid\n");
-        out.push_str(&buf);
+        out.push_str(&original);
     }
     (out, had_mermaid)
 }
@@ -212,14 +228,20 @@ mod tests {
     }
 
     #[test]
-    fn preprocess_indented_fence_current_behavior() {
-        // TODO: CommonMark spec says fences with 4+ spaces of indent are an
-        // indented code block, not a fence. Current implementation uses
-        // line.trim() so it matches any indent. This test pins the current
-        // behavior; tighten if/when we hew closer to spec.
+    fn preprocess_three_space_indent_is_a_fence() {
+        let input = "   ```mermaid\n   flowchart TD\n   ```\n";
+        let (out, had) = preprocess_mermaid_blocks(input);
+        assert!(had);
+        assert!(out.contains(r#"<pre class="mermaid">"#));
+    }
+
+    #[test]
+    fn preprocess_four_space_indent_is_not_a_fence() {
+        // CommonMark: 4+ spaces of indent is an indented code block.
         let input = "    ```mermaid\n    flowchart TD\n    ```\n";
-        let (_, had) = preprocess_mermaid_blocks(input);
-        assert!(had, "current implementation matches indented fences");
+        let (out, had) = preprocess_mermaid_blocks(input);
+        assert!(!had);
+        assert_eq!(out, input);
     }
 
     #[test]

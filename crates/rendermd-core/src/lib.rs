@@ -8,6 +8,7 @@
 //! - `render` — markdown → HTML (comrak GFM + syntect)
 //! - `preprocess` — GitHub alerts + mermaid fences
 //! - `emoji` — `:shortcode:` replacement
+//! - `fence` — code fence tracking for the preprocessing passes (private)
 //! - `template` — HTML template + preview CSS/JS constants
 //! - `diff` — external-change bars + word diffs
 //! - `history` — git log/show parsing + history rail HTML
@@ -17,6 +18,7 @@
 
 pub mod diff;
 pub mod emoji;
+mod fence;
 pub mod fsroot;
 mod git;
 pub mod history;
