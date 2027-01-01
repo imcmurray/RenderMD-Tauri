@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
+use crate::fence::{FenceLine, FenceTracker};
 use crate::render::{html_escape, render_block_to_inline_html};
 
 /// Matches the old `glib::Uri::escape_string(s, None, false)` behaviour:
@@ -43,34 +44,18 @@ pub fn compute_changed_lines(old: &str, new: &str) -> HashSet<usize> {
 }
 
 // Approximate top-level Markdown block detection: split on blank lines, but
-// keep fenced code blocks (``` or ~~~) together. Good enough for marking
-// changed regions in prose; a list with internal blank lines will be split
-// per-item, which is finer-grained than the AST but still informative.
+// keep top-level fenced code blocks (as told by `FenceTracker`) together.
+// Good enough for marking changed regions in prose; a list with internal blank
+// lines will be split per-item, which is finer-grained than the AST but still
+// informative.
 pub fn split_top_level_blocks(text: &str) -> Vec<(usize, usize)> {
     let lines: Vec<&str> = text.lines().collect();
     let mut blocks = Vec::new();
     let mut block_start: Option<usize> = None;
-    let mut in_fence = false;
-    let mut fence_marker: &str = "";
+    let mut fences = FenceTracker::default();
     for (idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start();
-        if in_fence {
-            if trimmed.starts_with(fence_marker) {
-                in_fence = false;
-            }
-            continue;
-        }
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            if block_start.is_none() {
-                block_start = Some(idx + 1);
-            }
-            in_fence = true;
-            fence_marker = if trimmed.starts_with("```") {
-                "```"
-            } else {
-                "~~~"
-            };
-        } else if line.trim().is_empty() {
+        // A blank line inside a fence is code, so it doesn't end the block.
+        if fences.classify(line) == FenceLine::Outside && line.trim().is_empty() {
             if let Some(start) = block_start.take() {
                 blocks.push((start, idx));
             }
@@ -415,9 +400,11 @@ pub fn build_annotated_word_diff_md(old: &str, new: &str) -> String {
     out
 }
 
+// Whether the block's first line opens a top-level code fence.
 pub fn block_starts_with_fence(text: &str) -> bool {
-    let first = text.lines().next().unwrap_or("").trim_start();
-    first.starts_with("```") || first.starts_with("~~~")
+    text.lines()
+        .next()
+        .is_some_and(|first| FenceTracker::default().classify(first) == FenceLine::Open)
 }
 
 // Inline HTML span for a chunk of word-diffed code. Same shape as the
@@ -464,26 +451,17 @@ pub fn render_word_diff_html(old: &str, new: &str) -> String {
     out
 }
 
-// HTML diff for a fenced code block. Strips the fence lines, runs the
-// same line + word diff machinery as build_annotated_diff_md, but emits
-// <span> tags directly so they survive inside the <pre><code> wrapper.
+// HTML diff for a fenced code block. Strips the opening and closing fence
+// lines, runs the same line + word diff machinery as build_annotated_diff_md,
+// but emits <span> tags directly so they survive inside the <pre><code>
+// wrapper.
 pub fn build_code_block_diff_html(old: &str, new: &str) -> String {
     const MOD_THRESHOLD: f64 = 0.30;
     fn strip_fences(text: &str) -> Vec<&str> {
-        let mut lines: Vec<&str> = text.lines().collect();
-        if let Some(first) = lines.first() {
-            let trimmed = first.trim_start();
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                lines.remove(0);
-            }
-        }
-        if let Some(last) = lines.last() {
-            let trimmed = last.trim_start();
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                lines.pop();
-            }
-        }
-        lines
+        let mut fences = FenceTracker::default();
+        text.lines()
+            .filter(|line| !matches!(fences.classify(line), FenceLine::Open | FenceLine::Close))
+            .collect()
     }
     let old_lines = strip_fences(old);
     let new_lines = strip_fences(new);
