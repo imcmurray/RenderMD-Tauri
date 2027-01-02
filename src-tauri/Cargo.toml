@@ -22,7 +22,7 @@ percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs = "5"
-notify = "6"
+notify = "9"
 toml = "0.8"
 
 [target."cfg(any(target_os = \"macos\", windows, target_os = \"linux\"))".dependencies]
