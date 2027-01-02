@@ -21,7 +21,7 @@ tauri-plugin-window-state = "2"
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-dirs = "5"
+dirs = "7"
 notify = "6"
 toml = "0.8"
 
